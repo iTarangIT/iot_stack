@@ -242,7 +242,7 @@
               <rect x="40" y="10" width="280" height="92" rx="4"></rect>
               <text x="180" y="30">Intellicar API</text>
               <text x="180" y="46" class="sub" style="fill:var(--muted);font-size:10px">apiplatform.intellicar.in/api/standard</text>
-              <text x="180" y="64" class="sub" style="fill:var(--muted);font-size:10px">30s loop · getlastgpsstatus, getlatestcan</text>
+              <text x="180" y="64" class="sub" style="fill:var(--muted);font-size:10px">5 min loop · getlastgpsstatus, getlatestcan</text>
               <text x="180" y="78" class="sub" style="fill:var(--muted);font-size:10px">daily 01:05 UTC · 6 history endpoints</text>
               <text x="180" y="92" class="sub" style="fill:var(--muted);font-size:10px">hourly · listvehicles, listusers, …</text>
             </g>
@@ -444,6 +444,7 @@ function staleThresholdSec(ep) {
   const schedule = ep && ep.schedule;
   if (!schedule) return 24 * 3600;
   if (schedule.includes("30s"))   return 5 * 60;
+  if (schedule.includes("5m"))    return 15 * 60;   // poll_state: 3 missed 5-min cycles
   if (schedule.includes("1h"))    return 2 * 3600;
   if (schedule.includes("daily")) return 26 * 3600;
   return 24 * 3600;

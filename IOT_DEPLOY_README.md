@@ -9,7 +9,7 @@ Companion to `.github/workflows/deploy-iot-stack.yml`. Read once, set up once, t
                       │
                       ▼
                  ┌─────────┐
-                 │ poller  │  Python · ingest every 30s
+                 │ poller  │  Python · ingest every 5m 
                  └────┬────┘
                       ▼
         ┌──────────────────────────────┐

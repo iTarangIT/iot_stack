@@ -4,7 +4,7 @@ Itarang · Intellicar telemetry poller  (v3 — corrected API surface)
 
 Schedules
 ---------
-  poll_state       every 30 s   getlastgpsstatus + getlatestcan per vehicle
+  poll_state       every  5 m   getlastgpsstatus + getlatestcan per vehicle
                                   → vehicle_state (live map) + telemetry_gps
                                     (live GPS snapshot) + telemetry_can
   poll_recent      every  5 m   getbatterymetricshistory over (last_seen, now]
@@ -21,7 +21,7 @@ Schedules
 Why poll_recent
 ---------------
   getlatestcan / getlastgpsstatus return only the newest cached frame, so polling
-  them every 30 s cannot be denser than the device push cadence and — with no
+  them on a short loop cannot be denser than the device push cadence and — with no
   unique (time, vehicleno) constraint — each identical re-read became a duplicate
   row (measured ~84% dup in telemetry_can, ~63% in telemetry_gps). The *history*
   endpoints return every device frame exactly once at 30-second resolution
@@ -70,7 +70,7 @@ REDIS_URL           = os.environ.get("REDIS_URL", "redis://redis:6379/0")
 WORKER_ID           = int(os.environ.get("WORKER_ID", "0"))
 WORKER_COUNT        = int(os.environ.get("WORKER_COUNT", "1"))
 CONCURRENCY         = int(os.environ.get("CONCURRENCY", "50"))
-POLL_STATE_SEC      = int(os.environ.get("POLL_STATE_SEC", "30"))
+POLL_STATE_SEC      = int(os.environ.get("POLL_STATE_SEC", "300"))   # 5 min (was 30 s; 19 Dec 2026 review)
 ROSTER_REFRESH_SEC  = int(os.environ.get("ROSTER_REFRESH_SEC", "3600"))
 # poll_recent pulls full-resolution *history* on a short interval so the
 # time-series tables carry true 30-second data continuously, instead of only via
@@ -236,7 +236,7 @@ class Poller:
                      len(rows), len(self.vehicles))
 
     # =========================================================================
-    # poll_state — every 30 s — GPS + latest CAN frame per vehicle
+    # poll_state — every POLL_STATE_SEC (5 min) — GPS + latest CAN frame per vehicle
     # =========================================================================
     async def poll_state(self) -> None:
         if not self.vehicles:

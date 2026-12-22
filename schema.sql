@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 -- Mirror of "current state per vehicle".
--- GPS + CAN columns: updated every 30 s by the live poller.
+-- GPS + CAN columns: updated every 5 min (POLL_STATE_SEC) by the live poller.
 -- Battery + fuel columns: backfilled once per day from getbatterymetricshistory
 -- and getfuelhistory (the most recent sample for each vehicle yesterday).
 -- Same data also lives in Redis for sub-ms reads; this table is the source

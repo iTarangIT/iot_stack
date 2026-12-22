@@ -36,10 +36,10 @@ from typing import Any
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
 # Freshness staleness thresholds — keep loose; we only flag genuinely broken
-# pipelines, not normal jitter. Poller runs every 30s, aggregator every 60-300s.
+# pipelines, not normal jitter. Poller state loop runs every 5 min, aggregator every 60-300s.
 FRESHNESS_THRESHOLDS_SEC = {
-    "vehicle_state": 5 * 60,
-    "telemetry_gps": 5 * 60,
+    "vehicle_state": 15 * 60,          # 3 missed 5-min poll_state cycles
+    "telemetry_gps": 15 * 60,
     "telemetry_battery": 10 * 60,
     "alerts (open)": 24 * 3600,           # alerts are sparse; only flag if a full day silent
     "dashboard_nbfc_loans_with_iot": 30 * 60,
@@ -131,6 +131,7 @@ def evaluate(status: dict[str, Any], diagram_states: dict[str, str]) -> list[Che
     # bursty by design and need a looser bound than their 30s cadence.
     SCHEDULE_THRESHOLDS_SEC = {
         "30s":   5 * 60,
+        "5m":    15 * 60,
         "1h":    2 * 3600,
         "daily": 26 * 3600,
     }
