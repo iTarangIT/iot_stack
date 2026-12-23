@@ -1,0 +1,32 @@
+{
+  "family": "itarang-iot-archiver",
+  "requiresCompatibilities": ["FARGATE"],
+  "networkMode": "awsvpc",
+  "cpu": "1024",
+  "memory": "2048",
+  "ephemeralStorage": { "sizeInGiB": 50 },
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/POLLER_EXECUTION_ROLE",
+  "taskRoleArn": "arn:aws:iam::ACCOUNT_ID:role/itarang-iot-archiver-task",
+  "containerDefinitions": [{
+    "name": "archiver",
+    "image": "ACCOUNT_ID.dkr.ecr.ap-south-1.amazonaws.com/iot-archiver:latest",
+    "essential": true,
+    "command": ["monthly"],
+    "environment": [
+      { "name": "AWS_REGION", "value": "ap-south-1" },
+      { "name": "ARCHIVE_S3_BUCKET", "value": "BUCKET_NAME" },
+      { "name": "DRIVE_FOLDER_ID", "value": "IOT_DB_FOLDER_ID" },
+      { "name": "KEEP_MONTHS", "value": "3" },
+      { "name": "ARCHIVE_ALLOW_DROP", "value": "0" }
+    ],
+    "secrets": [
+      { "name": "IOT_PG_DSN", "valueFrom": "PG_DSN_SECRET_ARN" },
+      { "name": "DRIVE_CLIENT_ID", "valueFrom": "DRIVE_SECRET_ARN:DRIVE_CLIENT_ID::" },
+      { "name": "DRIVE_CLIENT_SECRET", "valueFrom": "DRIVE_SECRET_ARN:DRIVE_CLIENT_SECRET::" },
+      { "name": "DRIVE_REFRESH_TOKEN", "valueFrom": "DRIVE_SECRET_ARN:DRIVE_REFRESH_TOKEN::" }
+    ],
+    "logConfiguration": { "logDriver": "awslogs", "options": {
+      "awslogs-group": "/ecs/itarang-iot-archiver", "awslogs-region": "ap-south-1",
+      "awslogs-stream-prefix": "archiver", "awslogs-create-group": "true" } }
+  }]
+}

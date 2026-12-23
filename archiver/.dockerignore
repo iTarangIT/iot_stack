@@ -1,0 +1,4 @@
+tests/
+infra/
+**/__pycache__/
+*.json

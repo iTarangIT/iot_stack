@@ -32,6 +32,8 @@ PG_DSN          = os.environ["PG_DSN"]
 POLL_SEC        = int(os.environ.get("BATTERY_POLL_SEC", "300"))
 LOOKBACK_H      = int(os.environ.get("BATTERY_LOOKBACK_H", "48"))
 CONCURRENCY     = int(os.environ.get("CONCURRENCY", "20"))
+FILLABLE        = ("soc_pct", "soh_pct", "pack_voltage", "pack_current",
+                   "pack_temp_c", "cell_min_mv", "cell_max_mv", "charging")
 
 
 def utc_now() -> datetime:
@@ -70,6 +72,7 @@ class Sidecar:
         self.token: str | None = None
         self.token_exp: datetime = utc_now()
         self.sem = asyncio.Semaphore(CONCURRENCY)
+        self.on_conflict = "ON CONFLICT DO NOTHING"
 
     async def setup(self) -> None:
         self.session = aiohttp.ClientSession(
@@ -136,6 +139,21 @@ class Sidecar:
             )
         return {r["vehicleno"]: r["hwm"] for r in rows}
 
+    async def choose_on_conflict(self) -> None:
+        """Once (vehicleno, time) is unique, a repeat fills in values the stored row lacks.
+
+        The AWS poller's daily battery rows carry no voltage; ours do. Checked every cycle,
+        so the archive cutover needs no restart: naming the columns before the unique
+        index exists would be an error.
+        """
+        async with self.pg.acquire() as conn:
+            unique = await conn.fetchval(
+                """SELECT EXISTS (SELECT 1 FROM pg_index
+                                  WHERE indrelid = 'telemetry_battery'::regclass AND indisunique)""")
+        self.on_conflict = "ON CONFLICT DO NOTHING" if not unique else (
+            "ON CONFLICT (vehicleno, time) DO UPDATE SET "
+            + ", ".join(f"{c} = COALESCE(t.{c}, EXCLUDED.{c})" for c in FILLABLE))
+
     async def insert_battery(self, vno: str, rows: list) -> int:
         records = []
         for r in rows:
@@ -155,11 +173,11 @@ class Sidecar:
             return 0
         async with self.pg.acquire() as conn:
             await conn.executemany(
-                """INSERT INTO telemetry_battery
+                f"""INSERT INTO telemetry_battery AS t
                    (time, vehicleno, soc_pct, soh_pct, pack_voltage, pack_current,
                     pack_temp_c, cell_min_mv, cell_max_mv, charging)
                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-                   ON CONFLICT DO NOTHING""",
+                   {self.on_conflict}""",
                 records,
             )
         return len(records)
@@ -173,6 +191,7 @@ class Sidecar:
             print("[battery-sidecar] no vehicles in vehicle_state — skipping", flush=True)
             return
         hwm = await self.high_water_marks()
+        await self.choose_on_conflict()
 
         def start_ms(v):
             s = hwm.get(v) or floor

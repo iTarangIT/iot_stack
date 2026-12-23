@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8
+moto[s3]>=5
+google-auth-oauthlib>=1.2
