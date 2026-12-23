@@ -21,7 +21,11 @@ Env:
 """
 import argparse
 import asyncio
+import collections
 import os
+import random
+import json
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -36,6 +40,7 @@ POLL_SEC        = int(os.environ.get("BATTERY_POLL_SEC", "300"))
 LOOKBACK_H      = int(os.environ.get("BATTERY_LOOKBACK_H", "48"))
 CONCURRENCY     = int(os.environ.get("CONCURRENCY", "20"))
 DB_TIMEOUT      = int(os.environ.get("BATTERY_DB_TIMEOUT_SEC", "900"))
+RETRY_DELAYS    = (3, 10, 30)     # seconds between tries of one request
 CYCLE_TIMEOUT   = int(os.environ.get("BATTERY_CYCLE_TIMEOUT_SEC", "3600"))
 FILLABLE        = ("soc_pct", "soh_pct", "pack_voltage", "pack_current",
                    "pack_temp_c", "cell_min_mv", "cell_max_mv", "charging")
@@ -117,17 +122,36 @@ class Sidecar:
         if utc_now() >= self.token_exp:
             await self.refresh_token()
         body = {"token": self.token, **payload}
-        async with self.sem:
-            try:
-                async with self.session.post(f"{INTELLICAR_BASE}/{path}", json=body) as r:
-                    data = await r.json()
-            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                return {"status": "FAILURE", "err": f"transport: {e!r}"}
+        for delay in (*RETRY_DELAYS, None):
+            data, retry_after = await self._send(path, body)
+            if data.get("status") != "UNREACHABLE" or delay is None:
+                break
+            # Wait outside the semaphore, and never all at the same moment.
+            await asyncio.sleep(max(delay, retry_after) * random.uniform(1, 1.5))
         if not _retried and data.get("status") == "FAILURE" \
                 and "token" in (data.get("err") or "").lower():
             await self.refresh_token()
             return await self.post(path, payload, _retried=True)
         return data
+
+    async def _send(self, path: str, body: dict) -> tuple[dict, float]:
+        """One request. Intellicar at times answers with a web page instead of JSON."""
+        async with self.sem:
+            try:
+                async with self.session.post(f"{INTELLICAR_BASE}/{path}", json=body) as r:
+                    text = await r.text()
+                    try:
+                        data = json.loads(text)
+                    except ValueError:
+                        data = None
+                    if isinstance(data, dict):
+                        return data, 0
+                    after = r.headers.get("Retry-After", "")
+                    plain = " ".join(re.sub(r"<[^>]*>", " ", text).split())[:100]
+                    return ({"status": "UNREACHABLE", "err": f"HTTP {r.status}, not JSON: {plain}"},
+                            min(float(after), 60) if after.isdigit() else 0)
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                return {"status": "UNREACHABLE", "err": f"no answer: {type(e).__name__}"}, 0
 
     async def vehicles(self) -> list[str]:
         # roster comes from the DB the other poller already maintains
@@ -220,7 +244,7 @@ class Sidecar:
                 except Exception as e:
                     print(f"[battery-sidecar] insert {v}: {e}", flush=True)
                     return 0
-            return 0
+            raise RuntimeError(resp.get("err") or f"status {resp.get('status')}")
 
         t0 = time.monotonic()
         results = await asyncio.gather(*(one(v) for v in vlist), return_exceptions=True)
@@ -228,6 +252,8 @@ class Sidecar:
         errs = sum(1 for x in results if isinstance(x, Exception))
         print(f"[battery-sidecar] +{n} battery rows / {len(vlist)} vehicles "
               f"({errs} errs) in {time.monotonic() - t0:.1f}s", flush=True)
+        for why, times in collections.Counter(str(x)[:160] for x in results if isinstance(x, Exception)).most_common(3):
+            print(f"[battery-sidecar]   {times} x {why}", flush=True)
 
     async def fill_range(self, first: datetime, last: datetime) -> int:
         """Add readings missing between two dates. Returns how many vehicle-days failed.
@@ -243,19 +269,17 @@ class Sidecar:
             end = min(day + timedelta(days=1), last)
 
             async def one(v: str) -> int:
-                for attempt in range(3):
-                    resp = await self.post("getbatterymetricshistory", {
-                        "vehicleno": v, "starttime": int(day.timestamp() * 1000),
-                        "endtime": int(end.timestamp() * 1000) - 1})
-                    if resp.get("status") == "SUCCESS":
-                        async with self.pg.acquire() as conn:
-                            have = {r["time"] for r in await conn.fetch(
-                                "SELECT time FROM telemetry_battery WHERE vehicleno = $1 AND time >= $2 AND time < $3 "
-                                "AND pack_voltage IS NOT NULL",
-                                v, day, end)}
-                        return await self.insert_battery(v, resp.get("data") or [], have)
-                    await asyncio.sleep(2 * (attempt + 1))
-                raise RuntimeError(f"{v}: {resp.get('err')}")
+                resp = await self.post("getbatterymetricshistory", {
+                    "vehicleno": v, "starttime": int(day.timestamp() * 1000),
+                    "endtime": int(end.timestamp() * 1000) - 1})
+                if resp.get("status") != "SUCCESS":
+                    raise RuntimeError(f"{v}: {resp.get('err')}")
+                async with self.pg.acquire() as conn:
+                    have = {r["time"] for r in await conn.fetch(
+                        "SELECT time FROM telemetry_battery WHERE vehicleno = $1 AND time >= $2 AND time < $3 "
+                        "AND pack_voltage IS NOT NULL",
+                        v, day, end)}
+                return await self.insert_battery(v, resp.get("data") or [], have)
 
             results = await asyncio.gather(*(one(v) for v in vlist), return_exceptions=True)
             errors = [x for x in results if isinstance(x, Exception)]
