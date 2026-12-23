@@ -19,6 +19,7 @@ Env:
   BATTERY_DB_TIMEOUT_SEC     longest single database call (default 900)
   BATTERY_CYCLE_TIMEOUT_SEC  longest cycle before the process exits to be restarted (default 3600)
 """
+import argparse
 import asyncio
 import os
 import time
@@ -159,12 +160,14 @@ class Sidecar:
             "ON CONFLICT (vehicleno, time) DO UPDATE SET "
             + ", ".join(f"{c} = COALESCE(t.{c}, EXCLUDED.{c})" for c in FILLABLE))
 
-    async def insert_battery(self, vno: str, rows: list) -> int:
+    async def insert_battery(self, vno: str, rows: list, skip: set | None = None) -> int:
         records = []
         for r in rows:
             t = ts_to_dt(r.get("timestamp") or r.get("time"))
-            if t is None:
+            if t is None or (skip is not None and t in skip):
                 continue
+            if skip is not None:
+                skip.add(t)
             records.append((
                 t, vno,
                 r.get("soc"), r.get("soh"),
@@ -226,6 +229,41 @@ class Sidecar:
         print(f"[battery-sidecar] +{n} battery rows / {len(vlist)} vehicles "
               f"({errs} errs) in {time.monotonic() - t0:.1f}s", flush=True)
 
+    async def fill_range(self, first: datetime, last: datetime) -> int:
+        """Add readings missing between two dates. Returns how many vehicle-days failed.
+
+        The normal cycle continues from each vehicle's newest reading, so it never goes
+        back for a hole that has later data behind it. Safe to re-run.
+        """
+        vlist = await self.vehicles()
+        await self.choose_on_conflict()
+        failed, day = 0, first
+        while day < last:
+            end = min(day + timedelta(days=1), last)
+
+            async def one(v: str) -> int:
+                for attempt in range(3):
+                    resp = await self.post("getbatterymetricshistory", {
+                        "vehicleno": v, "starttime": int(day.timestamp() * 1000),
+                        "endtime": int(end.timestamp() * 1000) - 1})
+                    if resp.get("status") == "SUCCESS":
+                        async with self.pg.acquire() as conn:
+                            have = {r["time"] for r in await conn.fetch(
+                                "SELECT time FROM telemetry_battery WHERE vehicleno = $1 AND time >= $2 AND time < $3",
+                                v, day, end)}
+                        return await self.insert_battery(v, resp.get("data") or [], have)
+                    await asyncio.sleep(2 * (attempt + 1))
+                raise RuntimeError(f"{v}: {resp.get('err')}")
+
+            results = await asyncio.gather(*(one(v) for v in vlist), return_exceptions=True)
+            errors = [x for x in results if isinstance(x, Exception)]
+            added = [x for x in results if isinstance(x, int)]
+            failed += len(errors)
+            print(f"[fill] {day:%Y-%m-%d}: +{sum(added)} readings for {sum(1 for x in added if x)} vehicles, "
+                  f"{len(errors)} failed{': ' + str(errors[0]) if errors else ''}", flush=True)
+            day = end
+        return failed
+
     async def run(self) -> None:
         while True:
             try:
@@ -250,5 +288,25 @@ class Sidecar:
             await asyncio.sleep(POLL_SEC)
 
 
+async def fill(first: datetime, last: datetime) -> int:
+    side = Sidecar()
+    await side.setup()
+    try:
+        return await side.fill_range(first, last)
+    finally:
+        await side.teardown()
+
+
 if __name__ == "__main__":
+    def utc_day(text: str) -> datetime:
+        return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+
+    ap = argparse.ArgumentParser(description="No arguments: run forever. With both dates: fill that gap and exit.")
+    ap.add_argument("--from", dest="first", type=utc_day, help="first day, YYYY-MM-DD, UTC")
+    ap.add_argument("--to", dest="last", type=utc_day, help="day to stop before, YYYY-MM-DD, UTC")
+    args = ap.parse_args()
+    if bool(args.first) != bool(args.last):
+        ap.error("give both --from and --to")
+    if args.first:
+        raise SystemExit(1 if asyncio.run(fill(args.first, args.last)) else 0)
     asyncio.run(Sidecar().run())
