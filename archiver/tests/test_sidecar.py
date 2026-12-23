@@ -58,7 +58,7 @@ def test_stuck_cycle_exits_so_docker_restarts_it():
     assert r.returncode == 1 and "exiting so Docker restarts it" in r.stdout, r.stderr
 
 
-def test_fill_range_adds_only_missing_readings(cfg, conn, monkeypatch, seed):
+def test_fill_range_adds_only_missing_or_incomplete_readings(cfg, conn, monkeypatch, seed):
     """On today's table, which has no unique rule: running it twice must not add copies."""
     for k in ("INTELLICAR_USERNAME", "INTELLICAR_PASSWORD", "PG_DSN"):
         monkeypatch.setenv(k, "x")
@@ -80,7 +80,7 @@ def test_fill_range_adds_only_missing_readings(cfg, conn, monkeypatch, seed):
             if body["vehicleno"] == "BAD":
                 return {"status": "FAILURE", "err": "nope"}
             a = body["starttime"]      # 3 readings, one of them sent twice
-            return {"status": "SUCCESS", "data": [{"time": a + ms, "soc": 50} for ms in (0, 30123, 60000, 60000)]}
+            return {"status": "SUCCESS", "data": [{"time": a + ms, "soc": 50, "battery_voltage": 51.2} for ms in (0, 30123, 60000, 60000)]}
         side.vehicles, side.post = two, post
         monkeypatch.setattr(mod.asyncio, "sleep", lambda s, _real=asyncio.sleep: _real(0))
         out = [await side.fill_range(first, last), await side.fill_range(first, last)]
@@ -88,5 +88,5 @@ def test_fill_range_adds_only_missing_readings(cfg, conn, monkeypatch, seed):
         return out
 
     assert asyncio.run(go()) == [2, 2]          # the failing vehicle is reported, both days
-    rows = conn.execute("SELECT count(*), count(DISTINCT time), min(soc_pct) FROM telemetry_battery WHERE vehicleno='V'").fetchone()
-    assert rows == (6, 6, 7)
+    rows = conn.execute("SELECT count(*), count(DISTINCT time), count(pack_voltage) FROM telemetry_battery WHERE vehicleno='V'").fetchone()
+    assert rows == (7, 6, 6)                    # the row without voltage gets one full copy, once

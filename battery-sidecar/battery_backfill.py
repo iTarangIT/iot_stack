@@ -233,7 +233,8 @@ class Sidecar:
         """Add readings missing between two dates. Returns how many vehicle-days failed.
 
         The normal cycle continues from each vehicle's newest reading, so it never goes
-        back for a hole that has later data behind it. Safe to re-run.
+        back for a hole that has later data behind it. A row without voltage (the AWS
+        poller's) counts as missing, as in the normal cycle. Safe to re-run.
         """
         vlist = await self.vehicles()
         await self.choose_on_conflict()
@@ -249,7 +250,8 @@ class Sidecar:
                     if resp.get("status") == "SUCCESS":
                         async with self.pg.acquire() as conn:
                             have = {r["time"] for r in await conn.fetch(
-                                "SELECT time FROM telemetry_battery WHERE vehicleno = $1 AND time >= $2 AND time < $3",
+                                "SELECT time FROM telemetry_battery WHERE vehicleno = $1 AND time >= $2 AND time < $3 "
+                                "AND pack_voltage IS NOT NULL",
                                 v, day, end)}
                         return await self.insert_battery(v, resp.get("data") or [], have)
                     await asyncio.sleep(2 * (attempt + 1))
