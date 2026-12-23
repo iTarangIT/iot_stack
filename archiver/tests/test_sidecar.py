@@ -39,3 +39,20 @@ def test_repeat_fills_missing_voltage_after_the_swap_only(cfg, conn, monkeypatch
     assert "DO UPDATE" in merged and plain == "ON CONFLICT DO NOTHING"
     assert conn.execute("SELECT soc_pct, pack_voltage FROM b2 WHERE vehicleno='V'").fetchall() == [(50, 52.5)]
     assert conn.execute("SELECT count(*) FROM iot_raw.telemetry_battery WHERE vehicleno='V'").fetchone()[0] == 2
+
+
+def test_stuck_cycle_exits_so_docker_restarts_it():
+    import subprocess
+    import sys
+    import textwrap
+    path = os.path.join(os.path.dirname(__file__), "../../battery-sidecar")
+    code = textwrap.dedent("""
+        import asyncio, battery_backfill as b
+        async def nothing(self): pass
+        async def hang(self): await asyncio.sleep(999)
+        b.Sidecar.setup, b.Sidecar.cycle = nothing, hang
+        asyncio.run(b.Sidecar().run())""")
+    env = {**os.environ, "PYTHONPATH": path + os.pathsep + os.environ.get("PYTHONPATH", ""), "PG_DSN": "x",
+           "INTELLICAR_USERNAME": "x", "INTELLICAR_PASSWORD": "x", "BATTERY_CYCLE_TIMEOUT_SEC": "1"}
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1 and "exiting so Docker restarts it" in r.stdout, r.stderr

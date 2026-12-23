@@ -16,6 +16,8 @@ Env:
   BATTERY_POLL_SEC      cycle interval  (default 300)
   BATTERY_LOOKBACK_H    catch-up cap    (default 48)
   CONCURRENCY           parallel API calls (default 20)
+  BATTERY_DB_TIMEOUT_SEC     longest single database call (default 900)
+  BATTERY_CYCLE_TIMEOUT_SEC  longest cycle before the process exits to be restarted (default 3600)
 """
 import asyncio
 import os
@@ -32,6 +34,8 @@ PG_DSN          = os.environ["PG_DSN"]
 POLL_SEC        = int(os.environ.get("BATTERY_POLL_SEC", "300"))
 LOOKBACK_H      = int(os.environ.get("BATTERY_LOOKBACK_H", "48"))
 CONCURRENCY     = int(os.environ.get("CONCURRENCY", "20"))
+DB_TIMEOUT      = int(os.environ.get("BATTERY_DB_TIMEOUT_SEC", "900"))
+CYCLE_TIMEOUT   = int(os.environ.get("BATTERY_CYCLE_TIMEOUT_SEC", "3600"))
 FILLABLE        = ("soc_pct", "soh_pct", "pack_voltage", "pack_current",
                    "pack_temp_c", "cell_min_mv", "cell_max_mv", "charging")
 
@@ -79,7 +83,8 @@ class Sidecar:
             timeout=aiohttp.ClientTimeout(total=30, connect=10),
             headers={"User-Agent": "itarang-battery-sidecar/1.0"},
         )
-        self.pg = await asyncpg.create_pool(PG_DSN, min_size=2, max_size=10)
+        self.pg = await asyncpg.create_pool(
+            PG_DSN, min_size=2, max_size=10, timeout=30, command_timeout=DB_TIMEOUT)
         await self.refresh_token()
 
     async def teardown(self) -> None:
@@ -234,7 +239,12 @@ class Sidecar:
         print(f"[battery-sidecar] up — poll={POLL_SEC}s lookback<={LOOKBACK_H}h target={target}", flush=True)
         while True:
             try:
-                await self.cycle()
+                # Without a limit, a tunnel that drops mid-call leaves the process waiting for
+                # good while Docker still shows it as "Up".
+                await asyncio.wait_for(self.cycle(), CYCLE_TIMEOUT)
+            except asyncio.TimeoutError:
+                print(f"[battery-sidecar] cycle exceeded {CYCLE_TIMEOUT}s; exiting so Docker restarts it", flush=True)
+                os._exit(1)
             except Exception as e:
                 print(f"[battery-sidecar] cycle error: {e}", flush=True)
             await asyncio.sleep(POLL_SEC)
