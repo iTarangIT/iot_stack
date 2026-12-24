@@ -58,11 +58,16 @@ def backup_legacy_month(cfg: Config, drive, t: Table, m: date) -> str:
             raise RuntimeError(f"{t.name}: the original table no longer exists")
         if m >= db.db_month(conn) and not rel.endswith("_legacy"):
             raise RuntimeError(f"{db.label(m)} is still filling; it is backed up after the swap")
+        done = log_row(conn, "raw_legacy", t, m)
+        if done and not rel.endswith("_legacy"):
+            # Late repeats keep trickling into old months. The run after the swap picks them
+            # up once the table no longer changes, and drop-legacy insists on it.
+            drive.verify(done[4], done[2], done[3])
+            return "already on Drive; refreshed after the swap"
         # One snapshot for counts and rows: battery history is back-filled into past days.
         conn.autocommit = False
         conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
         rows, uniq = month_counts(conn, rel, m)
-        done = log_row(conn, "raw_legacy", t, m)
         if done and done[1] == rows:
             conn.rollback()
             drive.verify(done[4], done[2], done[3])

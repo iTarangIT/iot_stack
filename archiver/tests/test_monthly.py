@@ -146,8 +146,8 @@ def test_one_table_at_a_time_with_old_months_straight_to_s3(cfg, conn, seed, s3,
     cutover.build(conn, CAN, pipeline.cutoff(conn, cfg)); cutover.copy(conn, CAN)
     assert n(conn, "SELECT count(*) FROM telemetry_can_clean") == 4 * 60      # only the live months
     ingest(cfg, (ago(5) + timedelta(days=2), "LATE"))                         # old row before the swap
-    raw.backup_legacy_month(cfg, drive, CAN, ago(5))
     cutover.swap(cfg, [CAN])
+    assert raw.backup_legacy_month(cfg, drive, CAN, ago(5)) == "uploaded"     # now includes the late row
     assert db.cutover_at(conn, CAN) and not db.cutover_at(conn, BAT)
     assert not db.exists(conn, "public.telemetry_battery_legacy")             # the others are untouched
     assert cutover.verify(conn, [CAN]) == 0

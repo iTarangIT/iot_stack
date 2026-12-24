@@ -30,8 +30,9 @@ def test_original_zip_keeps_every_duplicate(cfg, conn, seed, drive, google, ago)
 
 def test_rerun_does_not_upload_twice(cfg, seed, drive, google, ago):
     raw.backup_legacy_month(cfg, drive, CAN, ago(2))
-    assert raw.backup_legacy_month(cfg, drive, CAN, ago(2)) == "already on Drive"
-    assert google.uploads == 1
+    ingest(cfg, (ago(2), "LATE"))
+    assert raw.backup_legacy_month(cfg, drive, CAN, ago(2)).startswith("already on Drive")
+    assert google.uploads == 1                          # late rows wait for the run after the swap
 
 
 def test_corrupt_drive_copy_is_not_logged(cfg, conn, seed, drive, google, ago):
