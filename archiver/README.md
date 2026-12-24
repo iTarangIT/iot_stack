@@ -20,7 +20,8 @@ Nothing is removed from RDS unless `ARCHIVE_ALLOW_DROP=1`. Leave it `0` until th
 3. **RDS restore access.** `CREATE EXTENSION aws_s3 CASCADE;`, attach a role with
    `infra/rds-import-role-policy.json` to the instance (feature `s3Import`), and make sure the VPC has an
    S3 gateway endpoint on the database's route table. Without this, use `restore --via stream`.
-4. **ECS.** Build this folder, push it to ECR, fill in and register `infra/task-definition.json` with the task
+4. **ECS.** The CodeBuild project `itarang-iot-archiver` builds this folder from branch `Aditya` and pushes
+   `itarang-iot/archiver` to ECR; start a build after a change. Fill in and register `infra/task-definition.json` with the task
    role from `infra/task-role-policy.json`. Use the poller's subnets and security group: it already reaches
    both RDS and the internet.
 

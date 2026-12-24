@@ -1,7 +1,7 @@
 """Run once on a laptop: python -m iot_archiver.drive_auth client_secret.json
 
 Opens Google sign-in; choose the account that owns the IOT_DB folder. Writes the three
-DRIVE_* values to a file you paste into AWS Secrets Manager and then delete.
+DRIVE_* values to a file; store them in AWS Parameter Store, then delete it.
 The consent screen must be published ("In production"): in "Testing", Google expires
 the token after 7 days and the next monthly run would fail.
 """
