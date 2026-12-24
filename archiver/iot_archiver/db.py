@@ -21,6 +21,10 @@ def connect(dsn: str, *, autocommit: bool = True) -> psycopg.Connection:
         dsn, autocommit=autocommit, connect_timeout=15, application_name="iot-archiver",
         keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=5)
     prev, conn.autocommit = conn.autocommit, True
+    try:      # if this process is killed, the server ends its query too instead of running on
+        conn.execute("SET client_connection_check_interval = '10s'")
+    except psycopg.Error:
+        pass  # not supported on this server's platform
     # Fixed text formats: the same rows must always give the same bytes.
     conn.execute("SET TimeZone = 'UTC'")
     conn.execute("SET DateStyle = 'ISO, MDY'")

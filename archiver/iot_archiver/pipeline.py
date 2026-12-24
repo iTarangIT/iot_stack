@@ -129,7 +129,8 @@ def backlog(cfg: Config, conn, s3, drive, t: Table) -> list[str]:
         db.ensure_month(conn, t, m)
         if not db.get_setting(conn, key):
             db.wait_for_space(conn)
-            cutover.copy_month(conn, t, src, f"public.{t.name}", m)
+            copy = cutover.copy_month_in_chunks if t.name == "telemetry_can" else cutover.copy_month
+            copy(conn, t, src, f"public.{t.name}", m)
             missing = cutover.missing(conn, src, f"public.{t.name}", m)
             if missing:
                 raise RuntimeError(f"{t.name} {db.label(m)}: {missing} readings missing from the clean copy")

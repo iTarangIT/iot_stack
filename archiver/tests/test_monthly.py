@@ -140,7 +140,7 @@ def test_only_one_run_at_a_time(cfg):
                 pass
 
 
-def test_one_table_at_a_time_with_old_months_straight_to_s3(cfg, conn, seed, s3, drive, ago):
+def test_one_table_at_a_time_with_old_months_straight_to_s3(cfg, conn, seed, s3, drive, ago, monkeypatch):
     for m in raw.legacy_months(conn, CAN):
         if m < ago(0): raw.backup_legacy_month(cfg, drive, CAN, m)
     cutover.build(conn, CAN, pipeline.cutoff(conn, cfg)); cutover.copy(conn, CAN)
@@ -160,6 +160,7 @@ def test_one_table_at_a_time_with_old_months_straight_to_s3(cfg, conn, seed, s3,
     with pytest.raises(RuntimeError, match="drops are off"):
         pipeline.backlog(cfg, conn, s3, drive, CAN)
     cfg.allow_drop = True
+    monkeypatch.setattr(cutover, "CHUNK_PAGES", 1)                            # repeats fall in different chunks
     assert len(pipeline.backlog(cfg, conn, s3, drive, CAN)) == 2
     assert pipeline.backlog(cfg, conn, s3, drive, CAN) == []
     rows = conn.execute("SELECT row_count, status FROM iot_archive_log WHERE kind='clean' ORDER BY month").fetchall()

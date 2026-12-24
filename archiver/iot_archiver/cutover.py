@@ -23,11 +23,11 @@ def _copy(conn, t: Table, src: str, dst: str, where: str):
         SELECT coalesce(sum(_n), 0)::bigint, count(*), count(*) FILTER (WHERE _conflict) FROM g""").fetchone()
 
 
-def _leaf_blocks(conn, t: Table) -> dict[str, int]:
+def _leaf_blocks(conn, t: Table, parent: str | None = None) -> dict[str, int]:
     """Current length, in pages, of each original partition."""
     return dict(conn.execute("""SELECT c.relname, pg_relation_size(c.oid) / current_setting('block_size')::int
                                 FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
-                                WHERE i.inhparent = to_regclass(%s)""", (f"public.{t.name}",)).fetchall())
+                                WHERE i.inhparent = to_regclass(%s)""", (parent or f"public.{t.name}",)).fetchall())
 
 
 def build(conn, t: Table, live_only: date | None = None) -> None:
@@ -83,6 +83,21 @@ def copy_month(conn, t: Table, src: str, dst: str, m: date):
     r = _copy(conn, t, src, dst, db.in_month(m))
     log.info("%s %s copied: %d rows -> %d readings (%d merged from differing copies)", t.name, db.label(m), *r)
     return r
+
+
+def copy_month_in_chunks(conn, t: Table, src: str, dst: str, m: date) -> None:
+    """copy_month for payload tables: sorting a whole month would fill the disk with temporary files.
+
+    Safe to repeat from the start after a stop.
+    """
+    rows = 0
+    for leaf, blocks in _leaf_blocks(conn, t, src).items():
+        for a in range(0, blocks, CHUNK_PAGES):
+            db.wait_for_space(conn)
+            b = min(a + CHUNK_PAGES, blocks)
+            rows += _copy(conn, t, f"public.{leaf}", dst,
+                          f"ctid >= '({a},0)'::tid AND ctid < '({b},0)'::tid AND {db.in_month(m)}")[0]
+    log.info("%s %s copied in chunks: %d rows", t.name, db.label(m), rows)
 
 
 def _copy_in_chunks(conn, t: Table, dst: str, first: date | None) -> None:
