@@ -45,7 +45,7 @@ Then for each table, adding `--table NAME` to every command:
 | --- | --- | --- |
 | 1 | `raw-legacy` | closed months, as they are, to Drive |
 | 2 | `build --live-only`, then `copy` | only the months that stay live, into `telemetry_*_clean` |
-| 3 | `verify` | must report 0 missing |
+| 3 | `verify` | closed months must report 0 missing. The current month may miss the readings of the last minutes: the swap copies them |
 | 4 | pause the ECS poller and `itarang_battery_sidecar`, then `swap --yes`, then restart both | one transaction; an error changes nothing |
 | 5 | `verify --fix`, then `verify` | picks up readings that arrived late |
 | 6 | `raw-legacy` | now also covers the month of the swap |

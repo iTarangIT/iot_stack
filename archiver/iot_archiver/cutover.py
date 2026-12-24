@@ -195,9 +195,12 @@ def archived(conn, t: Table, m: date) -> bool:
 
 
 def missing(conn, src: str, dst: str, m: date) -> int:
-    return conn.execute(f"""SELECT count(*) FROM (
+    n, a, b, now = conn.execute(f"""SELECT count(*), min(time)::timestamp(0), max(time)::timestamp(0), now()::timestamp(0) FROM (
         SELECT vehicleno, time FROM {src} WHERE {db.in_month(m)}
-        EXCEPT SELECT vehicleno, time FROM {dst} WHERE {db.in_month(m)}) d""").fetchone()[0]
+        EXCEPT SELECT vehicleno, time FROM {dst} WHERE {db.in_month(m)}) d""").fetchone()
+    if n:      # before the swap, readings from the last minutes are normal: the swap brings them over
+        log.info("missing readings are timed from %s to %s; the time now is %s", a, b, now)
+    return n
 
 
 def verify(conn, tables: list[Table], fix: bool = False) -> int:
