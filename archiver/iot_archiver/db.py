@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from contextlib import contextmanager
 from datetime import date
@@ -71,6 +72,39 @@ def get_setting(conn, key: str) -> str | None:
 def set_setting(conn, key: str, value: str) -> None:
     conn.execute("""INSERT INTO iot_archive.settings (key, value) VALUES (%s, %s)
                     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()""", (key, value))
+
+
+def cutover_at(conn, t: Table) -> str | None:
+    """When this table was swapped. Each table can be swapped on its own."""
+    return get_setting(conn, f"cutover_at:{t.name}")
+
+
+def live_from(conn, t: Table) -> date | None:
+    """With `build --live-only`: the first month copied before the swap. Older ones go to S3 by `backlog`."""
+    v = get_setting(conn, f"live_from:{t.name}")
+    return parse_month(v) if v else None
+
+
+def wait_for_space(conn, tries: int = 30, pause: float = 30) -> None:
+    """Stop before the disk gets so full that RDS enlarges it (it does that at 10% free, for good).
+
+    DB_DISK_GB is the space the database and its WAL can use, DB_MIN_FREE_GB what must stay free.
+    WAL shrinks by itself after a checkpoint, so wait for that before giving up.
+    """
+    disk = float(os.environ.get("DB_DISK_GB") or 0)
+    if not disk:
+        return
+    floor = float(os.environ.get("DB_MIN_FREE_GB") or 10)
+    for n in range(tries):
+        used = conn.execute("""SELECT (SELECT sum(pg_database_size(oid)) FROM pg_database WHERE datallowconn)
+                                    + (SELECT sum(size) FROM pg_ls_waldir())""").fetchone()[0]
+        free = disk - float(used) / 1e9
+        if free >= floor:
+            return
+        log.warning("only %.1f GB free, need %.1f; waiting", free, floor)
+        if n < tries - 1:
+            time.sleep(pause)
+    raise RuntimeError(f"only {free:.1f} GB free on the database disk, {floor:.1f} must stay free")
 
 
 def in_month(m: date) -> str:

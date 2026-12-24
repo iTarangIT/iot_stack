@@ -5,7 +5,7 @@ import logging
 import os
 from datetime import date
 
-from . import db, files, raw
+from . import cutover, db, files, raw
 from .config import Config
 from .tables import Table
 
@@ -53,8 +53,11 @@ def _open_part(conn, t: Table, m: date):
 
 def archive_month(cfg: Config, conn, s3, drive, t: Table, m: date) -> str:
     raw.require_raw_backup(conn, drive, t, m)
-    if raw.legacy_relation(conn, t) and not db.get_setting(conn, "legacy_verified_at"):
+    if raw.legacy_relation(conn, t) and not db.get_setting(conn, f"legacy_verified_at:{t.name}"):
         raise RuntimeError("run 'verify' first: the clean tables are not confirmed against the originals")
+    first = db.live_from(conn, t)
+    if first and m < first and raw.legacy_relation(conn, t) and not db.get_setting(conn, f"backlog:{t.name}:{db.label(m)}"):
+        raise RuntimeError("this month is still only in the original table; run 'backlog'")
     name, rel = db.part_name(t, m), f"public.{db.part_name(t, m)}"
     db.detach_month(conn, t, m)        # from here the month cannot change
     dropped = False
@@ -109,6 +112,34 @@ def archive_month(cfg: Config, conn, s3, drive, t: Table, m: date) -> str:
             _put_back(cfg, conn, t, m)
 
 
+def backlog(cfg: Config, conn, s3, drive, t: Table) -> list[str]:
+    """Months left out by `build --live-only`: clean copy, S3, check, remove, one at a time."""
+    first, done = db.live_from(conn, t), []
+    if not first:
+        return done
+    if not db.cutover_at(conn, t):
+        raise RuntimeError("swap this table first")
+    if not cfg.allow_drop:
+        raise RuntimeError("drops are off (ARCHIVE_ALLOW_DROP is not 1)")
+    src = raw.legacy_relation(conn, t)
+    for m in raw.legacy_months(conn, t):
+        if m >= first or not src.endswith("_legacy") or cutover.archived(conn, t, m):
+            continue
+        key = f"backlog:{t.name}:{db.label(m)}"
+        db.ensure_month(conn, t, m)
+        if not db.get_setting(conn, key):
+            db.wait_for_space(conn)
+            cutover.copy_month(conn, t, src, f"public.{t.name}", m)
+            missing = cutover.missing(conn, src, f"public.{t.name}", m)
+            if missing:
+                raise RuntimeError(f"{t.name} {db.label(m)}: {missing} readings missing from the clean copy")
+            db.set_setting(conn, key, "copied")
+        result = archive_month(cfg, conn, s3, drive, t, m)
+        done.append(f"{t.name} {db.label(m)}: {result}")
+        log.info("%s", done[-1])
+    return done
+
+
 def _put_back(cfg: Config, conn, t: Table, m: date) -> None:
     if conn.closed or conn.broken:        # the failure was the connection itself
         with db.connect(cfg.dsn) as fresh:
@@ -135,7 +166,7 @@ def monthly(cfg: Config, tables: list[Table], s3, drive) -> tuple[list[str], lis
     for t in tables:
         conn = db.connect(cfg.dsn)
         try:
-            cut = db.get_setting(conn, "cutover_at")
+            cut = db.cutover_at(conn, t)
             if not cut:
                 raise RuntimeError("the cutover has not been done yet")
             now = db.db_month(conn)

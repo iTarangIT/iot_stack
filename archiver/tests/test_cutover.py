@@ -85,7 +85,7 @@ def test_failed_swap_changes_nothing(cfg, conn, seed, drive, ago, monkeypatch):
     with pytest.raises(psycopg.errors.DuplicateTable):
         cutover.swap(cfg, ts)
     assert not db.exists(conn, "public.telemetry_can_legacy") and db.exists(conn, "public.telemetry_can_clean")
-    assert db.get_setting(conn, "cutover_at") is None
+    assert all(db.cutover_at(conn, t) is None for t in ts)
 
 
 def test_rows_written_between_copy_and_swap_are_kept(cfg, conn, seed, drive, ago):
@@ -102,7 +102,7 @@ def test_rows_written_between_copy_and_swap_are_kept(cfg, conn, seed, drive, ago
     conn.execute("DELETE FROM telemetry_can WHERE vehicleno='VERY-LATE'")   # as if it had landed in a reused gap
     assert n(conn, "SELECT count(*) FROM telemetry_can WHERE time=%s", now) == 2
     assert cutover.verify(conn, ts) == 1                  # caught
-    assert db.get_setting(conn, "legacy_verified_at") is None
+    assert db.get_setting(conn, "legacy_verified_at:telemetry_can") is None
     cutover.verify(conn, ts, fix=True)
     assert cutover.verify(conn, ts) == 0
 
@@ -142,3 +142,30 @@ def test_catch_up_reads_only_the_end_of_the_table(cfg, conn, seed):
     cutover._catch_up(conn, t)
     assert n(conn, "SELECT count(*) FROM telemetry_can_clean WHERE vehicleno = 'TAIL'") == 1
     assert n(conn, "SELECT count(*) FROM telemetry_can_clean WHERE vehicleno = 'BULK1'") == 0
+
+
+def test_space_guard_stops_before_the_disk_grows(conn, monkeypatch):
+    db.wait_for_space(conn)                               # not configured: no check
+    monkeypatch.setenv("DB_DISK_GB", "10.05"); monkeypatch.setenv("DB_MIN_FREE_GB", "10")
+    with pytest.raises(RuntimeError, match="must stay free"):
+        db.wait_for_space(conn, tries=2, pause=0)
+    monkeypatch.setenv("DB_DISK_GB", "1000")
+    db.wait_for_space(conn)
+
+
+def test_can_copy_in_small_chunks_resumes_and_loses_nothing(cfg, conn, seed, monkeypatch):
+    monkeypatch.setattr(cutover, "CHUNK_PAGES", 2)
+    cutover.build(conn, CAN)
+    real, calls = cutover._copy, []
+
+    def dies_on_third(*a):
+        calls.append(a[-1])
+        if len(calls) == 3: raise RuntimeError("killed")
+        return real(*a)
+    monkeypatch.setattr(cutover, "_copy", dies_on_third)
+    with pytest.raises(RuntimeError, match="killed"):
+        cutover.copy(conn, CAN)
+    cutover.copy(conn, CAN)
+    assert calls[3] == calls[2] and calls.count(calls[0]) == 1      # resumed, not restarted
+    assert n(conn, "SELECT count(*) FROM telemetry_can_clean") == 6 * 60
+    assert cutover.verify(conn, [CAN]) == 0

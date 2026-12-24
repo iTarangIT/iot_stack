@@ -12,8 +12,9 @@ Nothing is removed from RDS unless `ARCHIVE_ALLOW_DROP=1`. Leave it `0` until th
 
 1. **Google.** In Google Cloud, create an OAuth client of type *Desktop app*, enable the Drive API and
    publish the consent screen (in *Testing*, tokens expire after 7 days). Then run
-   `python -m iot_archiver.drive_auth client_secret.json`, sign in as the owner of `IOT_DB`, store
-   `drive-secret.json` in Secrets Manager and delete the file. Keep `IOT_DB` private: the job refuses a
+   `python -m iot_archiver.drive_auth client_secret.json`, sign in as the owner of `IOT_DB`, store the
+   three values of `drive-secret.json` as SecureString parameters `/itarang/iot-archiver/<NAME>` in Parameter
+   Store (standard tier, free) and delete the file. The execution role needs `ssm:GetParameters` on them. Keep `IOT_DB` private: the job refuses a
    link-shared folder because the files hold vehicle locations.
 2. **S3.** Bucket in ap-south-1, public access blocked, versioning on.
 3. **RDS restore access.** `CREATE EXTENSION aws_s3 CASCADE;`, attach a role with
@@ -27,27 +28,39 @@ Nothing is removed from RDS unless `ARCHIVE_ALLOW_DROP=1`. Leave it `0` until th
 
 Run each as a one-off ECS task by overriding the command. All of them can be re-run.
 
+The 85 GB disk is not enlarged (it could never be made smaller again), and all four clean copies do not fit
+beside the originals. So each table goes through every step before the next one starts, in this order, which
+frees space as it goes: `telemetry_fuel`, `telemetry_gps`, `telemetry_can`, `telemetry_battery`.
+Measured 24 Dec 2026: 16.3 GB free; clean copies about 1 GB (GPS), 6.5 to 8.2 GB (CAN, all months) and
+9.6 GB (battery); originals 3, 51 and 16 GB.
+
+Set `DB_DISK_GB=88` (used plus free) and `DB_MIN_FREE_GB=10`: copying stops above the 10% mark where RDS
+autoscaling would enlarge the disk.
+
+Once: take an RDS snapshot, then `check` (Drive, S3, RDS import), then `migrate` (bookkeeping tables only).
+Then for each table, adding `--table NAME` to every command:
+
 | Step | Command | Notes |
 | --- | --- | --- |
-| 1 | take an RDS snapshot; check free storage | the clean copy needs roughly 20 GB until `drop-legacy` |
-| 2 | `check` | Drive account and folder, S3, RDS import |
-| 3 | `migrate` | bookkeeping tables only |
-| 4 | `raw-legacy` | closed months, as they are, to Drive |
-| 5 | `build`, then `copy` | fills `telemetry_*_clean` beside the live tables |
-| 6 | `verify` | must report 0 missing |
-| 7 | pause the ECS poller and `itarang_battery_sidecar`, then `swap --yes`, then restart both | one transaction; an error changes nothing |
-| 8 | `verify --fix`, then `verify` | picks up readings that arrived late |
-| 9 | `raw-legacy` | now also covers the month of the swap |
-| 10 | `monthly` with drops off, then set drops on and run `monthly --table telemetry_fuel` | first real archive |
-| 11 | `restore` one month, compare, `unload` | |
-| 12 | `monthly` | rest of the backlog |
-| 13 | `drop-legacy --yes` | frees the old tables; refuses if anything is not on Drive |
+| 1 | `raw-legacy` | closed months, as they are, to Drive |
+| 2 | `build --live-only`, then `copy` | only the months that stay live, into `telemetry_*_clean` |
+| 3 | `verify` | must report 0 missing |
+| 4 | pause the ECS poller and `itarang_battery_sidecar`, then `swap --yes`, then restart both | one transaction; an error changes nothing |
+| 5 | `verify --fix`, then `verify` | picks up readings that arrived late |
+| 6 | `raw-legacy` | now also covers the month of the swap |
+| 7 | drops on, `backlog` | older months, one at a time: clean copy, S3, checked, removed |
+| 8 | `restore` one month, compare, `unload` | |
+| 9 | `drop-legacy --yes` | frees the original; refuses if anything is not on Drive or in S3 |
+
+Between steps 4 and 7 months older than `KEEP_MONTHS` are not in the live table. They are in
+`telemetry_*_legacy` until step 9.
 
 The one-time steps read each table from start to end, once or more per month of data. Do not change them to go
 vehicle by vehicle through the index: on this RDS that is about 3.6 ms per row, or 20 hours for one pass of
-`telemetry_can` (measured 22 Dec 2026). `copy` resumes at the first unfinished month.
+`telemetry_can` (measured 22 Dec 2026). `copy` resumes at the first unfinished month, or for CAN the
+first unfinished 256 MB: sorting a whole month of payloads would need several GB of temporary disk.
 
-**Undo a swap** before step 13: the originals are still there as `telemetry_*_legacy`. Pause the writers,
+**Undo a swap** before step 9: the originals are still there as `telemetry_*_legacy`. Pause the writers,
 drop the `capture_raw` triggers, rename the tables back, and copy rows received since the swap from `iot_raw`.
 
 ## Every month

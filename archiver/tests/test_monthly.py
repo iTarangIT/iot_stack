@@ -138,3 +138,38 @@ def test_only_one_run_at_a_time(cfg):
         with pytest.raises(RuntimeError, match="in progress"):
             with db.single_run(cfg.dsn):
                 pass
+
+
+def test_one_table_at_a_time_with_old_months_straight_to_s3(cfg, conn, seed, s3, drive, ago):
+    for m in raw.legacy_months(conn, CAN):
+        if m < ago(0): raw.backup_legacy_month(cfg, drive, CAN, m)
+    cutover.build(conn, CAN, pipeline.cutoff(conn, cfg)); cutover.copy(conn, CAN)
+    assert n(conn, "SELECT count(*) FROM telemetry_can_clean") == 4 * 60      # only the live months
+    ingest(cfg, (ago(5) + timedelta(days=2), "LATE"))                         # old row before the swap
+    raw.backup_legacy_month(cfg, drive, CAN, ago(5))
+    cutover.swap(cfg, [CAN])
+    assert db.cutover_at(conn, CAN) and not db.cutover_at(conn, BAT)
+    assert not db.exists(conn, "public.telemetry_battery_legacy")             # the others are untouched
+    assert cutover.verify(conn, [CAN]) == 0
+    raw.backup_legacy_month(cfg, drive, CAN, ago(0))
+    with pytest.raises(RuntimeError, match="not in S3 yet"):
+        cutover.drop_legacy(cfg, conn, drive, CAN)
+    _, errors = pipeline.monthly(cfg, [CAN], s3, drive)                       # must not archive a part-filled month
+    assert errors and all("run 'backlog'" in e for e in errors)
+    cfg.allow_drop = False
+    with pytest.raises(RuntimeError, match="drops are off"):
+        pipeline.backlog(cfg, conn, s3, drive, CAN)
+    cfg.allow_drop = True
+    assert len(pipeline.backlog(cfg, conn, s3, drive, CAN)) == 2
+    assert pipeline.backlog(cfg, conn, s3, drive, CAN) == []
+    rows = conn.execute("SELECT row_count, status FROM iot_archive_log WHERE kind='clean' ORDER BY month").fetchall()
+    assert rows == [(61, "dropped"), (60, "dropped")]
+    cutover.drop_legacy(cfg, conn, drive, CAN)
+    assert not db.exists(conn, "public.telemetry_can_legacy") and months(conn)[0] == ago(3)
+    assert pipeline.monthly(cfg, [CAN], s3, drive) == ([], [])
+    restore.load(cfg, conn, s3, CAN, ago(5), via="stream")
+    # the next table then goes the same way, while the first is already live
+    for m in raw.legacy_months(conn, BAT):
+        if m < ago(0): raw.backup_legacy_month(cfg, drive, BAT, m)
+    cutover.build(conn, BAT); cutover.copy(conn, BAT); cutover.swap(cfg, [BAT])
+    assert cutover.verify(conn, [BAT]) == 0

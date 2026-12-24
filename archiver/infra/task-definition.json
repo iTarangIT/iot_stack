@@ -17,13 +17,15 @@
       { "name": "ARCHIVE_S3_BUCKET", "value": "BUCKET_NAME" },
       { "name": "DRIVE_FOLDER_ID", "value": "IOT_DB_FOLDER_ID" },
       { "name": "KEEP_MONTHS", "value": "3" },
-      { "name": "ARCHIVE_ALLOW_DROP", "value": "0" }
+      { "name": "ARCHIVE_ALLOW_DROP", "value": "0" },
+      { "name": "DB_DISK_GB", "value": "88" },
+      { "name": "DB_MIN_FREE_GB", "value": "10" }
     ],
     "secrets": [
       { "name": "IOT_PG_DSN", "valueFrom": "PG_DSN_SECRET_ARN" },
-      { "name": "DRIVE_CLIENT_ID", "valueFrom": "DRIVE_SECRET_ARN:DRIVE_CLIENT_ID::" },
-      { "name": "DRIVE_CLIENT_SECRET", "valueFrom": "DRIVE_SECRET_ARN:DRIVE_CLIENT_SECRET::" },
-      { "name": "DRIVE_REFRESH_TOKEN", "valueFrom": "DRIVE_SECRET_ARN:DRIVE_REFRESH_TOKEN::" }
+      { "name": "DRIVE_CLIENT_ID", "valueFrom": "arn:aws:ssm:ap-south-1:ACCOUNT_ID:parameter/itarang/iot-archiver/DRIVE_CLIENT_ID" },
+      { "name": "DRIVE_CLIENT_SECRET", "valueFrom": "arn:aws:ssm:ap-south-1:ACCOUNT_ID:parameter/itarang/iot-archiver/DRIVE_CLIENT_SECRET" },
+      { "name": "DRIVE_REFRESH_TOKEN", "valueFrom": "arn:aws:ssm:ap-south-1:ACCOUNT_ID:parameter/itarang/iot-archiver/DRIVE_REFRESH_TOKEN" }
     ],
     "logConfiguration": { "logDriver": "awslogs", "options": {
       "awslogs-group": "/ecs/itarang-iot-archiver", "awslogs-region": "ap-south-1",

@@ -18,7 +18,7 @@ def legacy_relation(conn, t: Table) -> str | None:
     """The original table: telemetry_x before the swap, telemetry_x_legacy after it."""
     if db.exists(conn, f"public.{t.name}_legacy"):
         return f"public.{t.name}_legacy"
-    return None if db.get_setting(conn, "cutover_at") else f"public.{t.name}"
+    return None if db.cutover_at(conn, t) else f"public.{t.name}"
 
 
 def month_counts(conn, relation: str, m: date) -> tuple[int, int]:
@@ -121,7 +121,7 @@ def backup_capture_month(cfg: Config, conn, drive, t: Table, m: date) -> str:
 
 def require_raw_backup(conn, drive, t: Table, m: date) -> None:
     """Refuse to touch a month until every raw row behind it is confirmed on Drive."""
-    cut = db.get_setting(conn, "cutover_at")
+    cut = db.cutover_at(conn, t)
     if not cut:
         raise RuntimeError("the cutover has not been done yet")
     cut_month = db.parse_month(cut[:7])
