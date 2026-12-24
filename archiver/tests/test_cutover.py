@@ -58,6 +58,8 @@ def test_swap_removes_duplicates_and_merges_battery(cfg, conn, swapped):
     assert n(conn, "SELECT count(*) FROM telemetry_battery WHERE soh_pct IS NULL OR pack_voltage IS NULL") == 0
     assert n(conn, "SELECT count(*) FROM telemetry_can_legacy") == 6 * 3 * 100
     assert conn.execute("SELECT parent_table FROM partman.part_config").fetchall() == [("public.alerts",)]
+    for t in TABLES:                                      # the dashboards can still read
+        assert n(conn, "SELECT has_table_privilege('dashboard_ro', %s, 'SELECT')", t)
 
 
 def test_live_inserts_after_swap_are_unique_but_raw_keeps_repeats(cfg, conn, swapped, ago):

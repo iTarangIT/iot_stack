@@ -145,6 +145,7 @@ def swap(cfg: Config, tables: list[Table]) -> None:
                 # Left in place, pg_partman would try to add daily partitions to the new table.
                 if db.exists(conn, "partman.part_config"):
                     conn.execute("DELETE FROM partman.part_config WHERE parent_table = %s", (f"public.{n}",))
+                _copy_grants(conn, f"public.{n}", f"public.{n}_clean")
                 conn.execute(f"ALTER TABLE public.{n} RENAME TO {n}_legacy")
                 conn.execute(f"ALTER TABLE public.{n}_clean RENAME TO {n}")
                 conn.execute(f"CREATE TABLE iot_raw.{n} (received_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
@@ -161,6 +162,15 @@ def swap(cfg: Config, tables: list[Table]) -> None:
         log.info("swap done")
     finally:
         conn.close()
+
+
+def _copy_grants(conn, old: str, new: str) -> None:
+    """Everyone who can use the original can use its replacement."""
+    for (stmt,) in conn.execute("""
+            SELECT format('GRANT %%s ON %%s TO %%s', a.privilege_type, %s::regclass,
+                          CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END)
+            FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = %s::regclass""", (new, old)).fetchall():
+        conn.execute(stmt)
 
 
 def _catch_up(conn, t: Table) -> None:

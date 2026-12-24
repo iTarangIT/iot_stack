@@ -76,6 +76,7 @@ def templates(server, tmp_path_factory):
         for t in TABLES:
             c.execute(f"CREATE TABLE {t}_default PARTITION OF {t} DEFAULT")
             c.execute(f"CREATE INDEX ON {t} (vehicleno, time DESC)")
+            c.execute(f"GRANT SELECT ON {t} TO dashboard_ro")
         with open(MIGRATION, encoding="utf-8") as f:
             c.execute(f.read())
         fill(c)
