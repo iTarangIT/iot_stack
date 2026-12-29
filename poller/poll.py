@@ -199,6 +199,20 @@ class Poller:
     async def refresh_roster(self) -> None:
         body = await self.post("listvehicles", {})
         rows = body.get("data") or []
+        if not rows:
+            # On 28 Dec 2026 a failed reply was taken as "no vehicles" and nothing was
+            # polled for 18 hours. Log in again, then keep the list we already have.
+            logging.error("listvehicles returned nothing (%s); logging in again",
+                          body.get("err") or body.get("status"))
+            await self.refresh_token()
+            body = await self.post("listvehicles", {})
+            rows = body.get("data") or []
+        if not rows:
+            msg = f"listvehicles still empty: {body.get('err') or body.get('status')}"
+            if not self.vehicles:
+                raise RuntimeError(msg)
+            logging.error("%s; keeping the last %d vehicles", msg, len(self.vehicles))
+            return
         self.vehicles = [v["vehicleno"] for v in rows
                          if v.get("vehicleno") and shard_owns(v["vehicleno"])]
         if rows:
