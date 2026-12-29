@@ -16,7 +16,7 @@
       { "name": "AWS_REGION", "value": "ap-south-1" },
       { "name": "ARCHIVE_S3_BUCKET", "value": "BUCKET_NAME" },
       { "name": "DRIVE_FOLDER_ID", "value": "IOT_DB_FOLDER_ID" },
-      { "name": "KEEP_MONTHS", "value": "3" },
+      { "name": "KEEP_MONTHS", "value": "1" },
       { "name": "ARCHIVE_ALLOW_DROP", "value": "0" },
       { "name": "DB_DISK_GB", "value": "88" },
       { "name": "DB_MIN_FREE_GB", "value": "10" }
